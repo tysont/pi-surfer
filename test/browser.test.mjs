@@ -1,0 +1,130 @@
+// ABOUTME: Exercise the packaged CLI against an isolated Playwright test double.
+// ABOUTME: Verify Pi command wiring and scoped approval handling without browser access.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import browser from "../src/extension.ts";
+
+const cli = fileURLToPath(new URL("../bin/pi-browser.mjs", import.meta.url));
+const title = "Example / Check filters / example.org / Pi 12345678-9abc";
+const attach = ["attach", "Example", "example.org", "Check filters"];
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "pi-browser-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    PATH: dir + ":" + process.env.PATH,
+    XDG_STATE_HOME: dir,
+    XDG_CONFIG_HOME: dir,
+    PI_SESSION_ID: "12345678-1234-1234-1234-123456789abc",
+    PLAYWRIGHT_MCP_EXTENSION_TOKEN: "unused",
+    PLAYWRIGHT_MCP_IDLE_TIMEOUT: "100",
+  };
+  writeFileSync(
+    join(dir, "playwright-cli"),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const env = process.env;
+const state = env.XDG_STATE_HOME + '/session';
+const args = process.argv.slice(2);
+if (args[0] === '--version') console.log('test');
+else if (args[0] === 'list') console.log(JSON.stringify({browsers: fs.existsSync(state) ? [JSON.parse(fs.readFileSync(state))] : []}));
+else if (args[1] === 'attach') {
+  if (env.PLAYWRIGHT_MCP_EXTENSION_TOKEN || env.PLAYWRIGHT_MCP_IDLE_TIMEOUT || env.FAIL) process.exit(1);
+  if (!fs.existsSync(env.XDG_STATE_HOME + '/pi-browser/approval.lock')) process.exit(2);
+  fs.writeFileSync(state, JSON.stringify({name:args[0].slice(3), attached:true, status:'open', args, header:env.PLAYWRIGHT_MCP_CDP_HEADERS}));
+} else if (args[1] === 'detach') fs.unlinkSync(state);
+else console.log(args.join(' '));`,
+    { mode: 0o700 },
+  );
+  function run(...args) {
+    return spawnSync(process.execPath, [cli, ...args], {
+      env,
+      encoding: "utf8",
+    });
+  }
+  return { dir, run, env };
+}
+
+test("opt-in setup, labeled persistent attachment, reuse and detach", (t) => {
+  const { dir, env, run } = fixture(t);
+  assert.match(run(...attach).stderr, /not configured/);
+  assert.equal(run("setup", "chrome", "../other").status, 1);
+  assert.equal(run("setup", "chrome", "Profile 1", process.execPath).status, 0);
+  assert.equal(run(...attach).status, 0);
+  const { args, header } = JSON.parse(readFileSync(join(dir, "session")));
+  assert.equal(header, "x-playwright-extension-client-name: " + title);
+  assert.deepEqual(args.slice(0, 2), ["-s=pi-3456789abc", "attach"]);
+  assert.equal(args.length, 3);
+  const url = new URL(args[2].slice("--cdp=".length));
+  assert.equal(url.pathname, "/Profile%201");
+  assert.equal(url.searchParams.get("executablePath"), process.execPath);
+  assert.ok(run("status").stdout.includes(title));
+  assert.match(run(...attach).stderr, /Already connected/);
+  assert.match(run("run", "snapshot").stdout, /-s=pi-3456789abc snapshot/);
+  for (const cmd of [
+    ["close"],
+    ["attach"],
+    ["snapshot", "--session=other"],
+    ["state-save"],
+  ]) {
+    assert.equal(run("run", ...cmd).status, 1);
+  }
+  const owner = env.PI_SESSION_ID;
+  env.PI_SESSION_ID = owner.slice(0, -1) + "f";
+  assert.equal(run("detach").status, 1);
+  env.PI_SESSION_ID = owner;
+  assert.equal(run("detach").status, 0);
+  assert.equal(run("run", "snapshot").status, 1);
+});
+
+test("pending request blocks competitors; rejection releases lock without retry", (t) => {
+  const { dir, env, run } = fixture(t);
+  assert.equal(run("setup", "chrome", "Default").status, 0);
+  assert.equal(
+    run("attach", "Example", "example.org/path", "Inspect").status,
+    1,
+  );
+  const lock = join(dir, "pi-browser/approval.lock");
+  writeFileSync(
+    lock,
+    JSON.stringify({ name: "other", title, pid: process.pid }),
+  );
+  assert.match(run("status").stdout, /pending +other/);
+  assert.match(run(...attach).stderr, /Approval pending/);
+  rmSync(lock);
+  env.FAIL = "1";
+  assert.match(run(...attach).stderr, /ask before retrying/);
+  assert.equal(existsSync(lock), false);
+  assert.equal(existsSync(join(dir, "session")), false);
+});
+
+test("Pi injects the bundled path and browser policy; setup can be cancelled", async () => {
+  let command, hook;
+  browser({
+    registerCommand(name, spec) {
+      assert.equal(name, "browser");
+      command = spec;
+    },
+    on(name, fn) {
+      assert.equal(name, "before_agent_start");
+      hook = fn;
+    },
+  });
+  const { systemPrompt } = await hook({ systemPrompt: "Original" });
+  assert.ok(systemPrompt.startsWith("Original"));
+  assert.ok(systemPrompt.includes(cli));
+  assert.match(systemPrompt, /Never retry/);
+  await command.handler("setup", { ui: { select: async () => undefined } });
+});
