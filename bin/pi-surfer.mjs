@@ -17,16 +17,16 @@ import { isAbsolute, join } from "node:path";
 process.umask(0o077);
 const root = join(
   process.env.XDG_STATE_HOME || join(homedir(), ".local/state"),
-  "pi-browser",
+  "pi-surfer",
 );
 const configDir = join(
   process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
-  "pi-browser",
+  "pi-surfer",
 );
 const config = join(configDir, "config.json");
 const lock = join(root, "approval.lock");
 const usage =
-  'pi-browser status | setup [chrome|msedge PROFILE [EXECUTABLE]] | attach PROJECT HOST "PURPOSE" | run COMMAND [ARGS...] | detach';
+  'pi-surfer status | setup [chrome|msedge PROFILE [EXECUTABLE]] | attach PROJECT HOST "PURPOSE" | run COMMAND [ARGS...] | detach';
 const env = { ...process.env };
 for (const key of Object.keys(env)) {
   if (key.startsWith("PLAYWRIGHT_MCP_") || key.startsWith("PLAYWRIGHT_CLI_"))

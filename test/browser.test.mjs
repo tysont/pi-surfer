@@ -15,12 +15,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import browser from "../src/extension.ts";
 
-const cli = fileURLToPath(new URL("../bin/pi-browser.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../bin/pi-surfer.mjs", import.meta.url));
 const title = "Example / Check filters / example.org / Pi 12345678-9abc";
 const attach = ["attach", "Example", "example.org", "Check filters"];
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), "pi-browser-"));
+  const dir = mkdtempSync(join(tmpdir(), "pi-surfer-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const env = {
     ...process.env,
@@ -42,7 +42,7 @@ if (args[0] === '--version') console.log('test');
 else if (args[0] === 'list') console.log(JSON.stringify({browsers: fs.existsSync(state) ? [JSON.parse(fs.readFileSync(state))] : []}));
 else if (args[1] === 'attach') {
   if (env.PLAYWRIGHT_MCP_EXTENSION_TOKEN || env.PLAYWRIGHT_MCP_IDLE_TIMEOUT || env.FAIL) process.exit(1);
-  if (!fs.existsSync(env.XDG_STATE_HOME + '/pi-browser/approval.lock')) process.exit(2);
+  if (!fs.existsSync(env.XDG_STATE_HOME + '/pi-surfer/approval.lock')) process.exit(2);
   fs.writeFileSync(state, JSON.stringify({name:args[0].slice(3), attached:true, status:'open', args, header:env.PLAYWRIGHT_MCP_CDP_HEADERS}));
 } else if (args[1] === 'detach') fs.unlinkSync(state);
 else console.log(args.join(' '));`,
@@ -96,7 +96,7 @@ test("pending request blocks competitors; rejection releases lock without retry"
     run("attach", "Example", "example.org/path", "Inspect").status,
     1,
   );
-  const lock = join(dir, "pi-browser/approval.lock");
+  const lock = join(dir, "pi-surfer/approval.lock");
   writeFileSync(
     lock,
     JSON.stringify({ name: "other", title, pid: process.pid }),

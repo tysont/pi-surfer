@@ -1,19 +1,19 @@
 {
-  "name": "pi-browser",
+  "name": "pi-surfer",
   "version": "0.1.0",
   "description": "Identify and coordinate personal browser approvals across Pi sessions",
   "type": "module",
   "private": true,
   "license": "MIT",
-  "repository": "github:tysont/pi-browser",
+  "repository": "github:tysont/pi-surfer",
   "keywords": ["pi-package"],
   "engines": { "node": ">=22.18" },
   "pi": { "extensions": ["./src/extension.ts"] },
-  "bin": { "pi-browser": "./bin/pi-browser.mjs" },
+  "bin": { "pi-surfer": "./bin/pi-surfer.mjs" },
   "files": ["bin", "src"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "tsc --noEmit --allowJs --checkJs --strict --skipLibCheck --module nodenext --target es2023 src/extension.ts bin/pi-browser.mjs && npm test"
+    "check": "tsc --noEmit --allowJs --checkJs --strict --skipLibCheck --module nodenext --target es2023 src/extension.ts bin/pi-surfer.mjs && npm test"
   },
   "peerDependencies": { "@earendil-works/pi-coding-agent": "*" },
   "devDependencies": {
