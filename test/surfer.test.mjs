@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import browser from "../src/extension.ts";
+import surfer from "../src/extension.ts";
 
 const cli = fileURLToPath(new URL("../bin/pi-surfer.mjs", import.meta.url));
 const title = "Example / Check filters / example.org / Pi 12345678-9abc";
@@ -110,11 +110,22 @@ test("pending request blocks competitors; rejection releases lock without retry"
   assert.equal(existsSync(join(dir, "session")), false);
 });
 
+test("clean installation needs no global Playwright or personal configuration", (t) => {
+  const { dir, env, run } = fixture(t);
+  env.PATH = "/usr/bin:/bin";
+  env.HOME = dir;
+  env.PWTEST_DAEMON_SESSION_DIR = join(dir, "daemon");
+  const status = run("status");
+  assert.equal(status.status, 0, status.stderr);
+  assert.match(status.stdout, /STATE/);
+  assert.match(run(...attach).stderr, /\/surfer setup/);
+});
+
 test("Pi injects the bundled path and browser policy; setup can be cancelled", async () => {
   let command, hook;
-  browser({
+  surfer({
     registerCommand(name, spec) {
-      assert.equal(name, "browser");
+      assert.equal(name, "surfer");
       command = spec;
     },
     on(name, fn) {
@@ -122,7 +133,16 @@ test("Pi injects the bundled path and browser policy; setup can be cancelled", a
       hook = fn;
     },
   });
-  const { systemPrompt } = await hook({ systemPrompt: "Original" });
+  const prompt = (skills) =>
+    hook({ systemPrompt: "Original", systemPromptOptions: { skills } });
+  const { systemPrompt } = await prompt([]);
+  assert.ok(systemPrompt.includes("/surfer setup"));
+  assert.ok(
+    systemPrompt.includes("@playwright/cli/skills/playwright-cli/SKILL.md"),
+  );
+  const existing = await prompt([{ name: "playwright-cli" }]);
+  assert.ok(existing.systemPrompt.includes("installed playwright-cli skill"));
+  assert.ok(!existing.systemPrompt.includes("SKILL.md"));
   assert.ok(systemPrompt.startsWith("Original"));
   assert.ok(systemPrompt.includes(cli));
   assert.match(systemPrompt, /Never retry/);

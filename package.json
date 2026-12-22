@@ -6,19 +6,37 @@
   "private": true,
   "license": "MIT",
   "repository": "github:tysont/pi-surfer",
-  "keywords": ["pi-package"],
-  "engines": { "node": ">=22.18" },
-  "pi": { "extensions": ["./src/extension.ts"] },
-  "bin": { "pi-surfer": "./bin/pi-surfer.mjs" },
-  "files": ["bin", "src"],
+  "keywords": [
+    "pi-package"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "pi": {
+    "extensions": [
+      "./src/extension.ts"
+    ]
+  },
+  "bin": {
+    "pi-surfer": "./bin/pi-surfer.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "check": "tsc --noEmit --allowJs --checkJs --strict --skipLibCheck --module nodenext --target es2023 src/extension.ts bin/pi-surfer.mjs && npm test"
   },
-  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@types/node": "25.5.0",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@playwright/cli": "0.1.26"
   }
 }

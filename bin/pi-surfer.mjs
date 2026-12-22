@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 process.umask(0o077);
 const root = join(
@@ -27,7 +28,21 @@ const config = join(configDir, "config.json");
 const lock = join(root, "approval.lock");
 const usage =
   'pi-surfer status | setup [chrome|msedge PROFILE [EXECUTABLE]] | attach PROJECT HOST "PURPOSE" | run COMMAND [ARGS...] | detach';
+// Keep existing Playwright sessions on the user's CLI when available.
 const env = { ...process.env };
+const installed = env.PATH?.split(delimiter).some((dir) => {
+  if (!isAbsolute(dir)) return false;
+  try {
+    accessSync(join(dir, "playwright-cli"), constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+});
+const executable = installed ? "playwright-cli" : process.execPath;
+const prefix = installed
+  ? []
+  : [fileURLToPath(import.meta.resolve("@playwright/cli/playwright-cli.js"))];
 for (const key of Object.keys(env)) {
   if (key.startsWith("PLAYWRIGHT_MCP_") || key.startsWith("PLAYWRIGHT_CLI_"))
     delete env[key];
@@ -58,13 +73,13 @@ function endpoint({ channel, profile, executablePath }) {
 
 function configuredEndpoint() {
   if (!existsSync(config))
-    throw Error("Personal access not configured. Run /browser setup in Pi.");
+    throw Error("Personal access not configured. Run /surfer setup in Pi.");
   return endpoint(JSON.parse(readFileSync(config, "utf8")));
 }
 
 /** @param {string[]} args */
 function setup(args) {
-  const version = execFileSync("playwright-cli", ["--version"], {
+  const version = execFileSync(executable, [...prefix, "--version"], {
     env,
     encoding: "utf8",
   });
@@ -83,8 +98,8 @@ function setup(args) {
 /** @param {string} cwd @param {boolean} all */
 function connected(cwd, all) {
   const output = execFileSync(
-    "playwright-cli",
-    ["list", ...(all ? ["--all"] : []), "--json"],
+    executable,
+    [...prefix, "list", ...(all ? ["--all"] : []), "--json"],
     { cwd, env, encoding: "utf8" },
   );
   /** @type {{name:string,status:string,attached:boolean}[]} */
@@ -160,8 +175,8 @@ function main([command, ...args]) {
         "x-playwright-extension-client-name: " + title;
       console.log("Requesting:", title);
       const result = spawnSync(
-        "playwright-cli",
-        [session, "attach", "--cdp=" + cdp],
+        executable,
+        [...prefix, session, "attach", "--cdp=" + cdp],
         { cwd, env, stdio: "ignore" },
       );
       if (result.status !== 0 || !connected(cwd, false).includes(name))
@@ -198,8 +213,8 @@ function main([command, ...args]) {
       "No managed connection for this Pi session. Check status and ask before reconnecting.",
     );
   const result = spawnSync(
-    "playwright-cli",
-    [session, ...(detach ? ["detach"] : args)],
+    executable,
+    [...prefix, session, ...(detach ? ["detach"] : args)],
     { cwd, env, stdio: "inherit" },
   );
   if (result.status !== 0) throw Error("Playwright command failed.");
