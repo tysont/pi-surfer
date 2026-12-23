@@ -187,19 +187,34 @@ function main([command, ...args]) {
       );
     }
   }
-  if (command === "attach" && args.length === 3) {
-    const [project, host, purpose] = args;
-    if (
-      !/^[A-Za-z0-9 ._-]{1,30}$/.test(project) ||
-      !project.trim() ||
-      !/^[A-Za-z0-9.-]{1,80}$/.test(host) ||
-      !/^[A-Za-z0-9 .,:()+/_-]{1,70}$/.test(purpose) ||
-      !purpose.trim()
-    ) {
+  if (command === "attach") {
+    /** @param {string} reason */
+    function invalid(reason) {
       throw Error(
-        "Use a short ASCII project, hostname only and plain-text purpose. No secrets.",
+        `Local validation: ${reason} No approval request sent. Correct formatting and retry within the same scope without asking.`,
       );
     }
+    if (args.length !== 3)
+      invalid(
+        'Expected attach PROJECT HOST "PURPOSE". Quote arguments containing spaces.',
+      );
+    const [project, host, purpose] = args;
+    if (!project.trim() || !/^[A-Za-z0-9 ._-]{1,30}$/.test(project))
+      invalid(
+        "Project must be 1-30 characters: ASCII letters, digits, spaces or ._- only.",
+      );
+    if (!/^[A-Za-z0-9.-]{1,80}$/.test(host))
+      invalid(
+        "Use the hostname only (1-80 ASCII letters, digits, dots or hyphens), not a URL.",
+      );
+    if (purpose.length > 70)
+      invalid(
+        `Purpose is too long (${purpose.length}/70). Shorten it to 70 characters or fewer.`,
+      );
+    if (!purpose.trim() || !/^[A-Za-z0-9 .,:()+/_-]+$/.test(purpose))
+      invalid(
+        "Purpose must be nonblank. Use ASCII letters, digits, spaces or .,:()+/_- only. No secrets.",
+      );
     const cdp = configuredEndpoint();
     const title = `${project} / ${purpose} / ${host} / Pi ${id.slice(0, 8)}-${id.slice(-4)}`;
     try {

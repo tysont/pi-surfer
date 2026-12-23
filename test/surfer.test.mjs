@@ -97,13 +97,35 @@ test("opt-in setup, labeled persistent attachment, reuse and detach", (t) => {
   assert.equal(run("run", "snapshot").status, 1);
 });
 
+test("local label errors allow same-scope correction before approval", (t) => {
+  const { dir, run } = fixture(t);
+  assert.equal(run("setup", "chrome", "Default").status, 0);
+  for (const [args, reason] of [
+    [attach.slice(1, 3), /Expected attach/],
+    [[" ", "example.org", "Inspect"], /Project/],
+    [["Example", "example.org/path", "Inspect"], /hostname only/],
+    [["Example", "example.org", "Inspect — filters"], /Purpose.*ASCII/],
+    [["Example", "example.org", "x".repeat(71)], /Purpose.*71\/70/],
+  ]) {
+    const result = run("attach", ...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, reason);
+    assert.match(
+      result.stderr,
+      /No approval request sent.*same scope without asking/,
+    );
+    assert.doesNotMatch(result.stdout, /Requesting:/);
+    assert.equal(existsSync(join(dir, "session")), false);
+  }
+  assert.equal(
+    run("attach", "Example", "example.org", "x".repeat(70)).status,
+    0,
+  );
+});
+
 test("pending request blocks competitors; rejection releases lock without retry", (t) => {
   const { dir, env, run } = fixture(t);
   assert.equal(run("setup", "chrome", "Default").status, 0);
-  assert.equal(
-    run("attach", "Example", "example.org/path", "Inspect").status,
-    1,
-  );
   const lock = join(dir, "pi-surfer/approval.lock");
   writeFileSync(
     lock,
@@ -189,7 +211,15 @@ test("Pi injects the bundled path and browser policy; setup can be cancelled", a
   assert.ok(!existing.systemPrompt.includes("SKILL.md"));
   assert.ok(systemPrompt.startsWith("Original"));
   assert.ok(systemPrompt.includes(cli));
-  assert.match(systemPrompt, /Never retry/);
+  assert.match(systemPrompt, /max 70 ASCII characters/);
+  assert.match(
+    systemPrompt,
+    /no approval request was sent.*same scope and retry without asking/,
+  );
+  assert.match(
+    systemPrompt,
+    /Never retry failed, rejected or expired browser requests without asking first/,
+  );
   assert.match(systemPrompt, /Do not detach between browser interactions/);
   await command.handler("setup", {
     ui: {
