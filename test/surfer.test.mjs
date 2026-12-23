@@ -45,7 +45,10 @@ else if (args[1] === 'attach') {
   if (!fs.existsSync(env.XDG_STATE_HOME + '/pi-surfer/approval.lock')) process.exit(2);
   fs.writeFileSync(state, JSON.stringify({name:args[0].slice(3), attached:true, status:'open', args, header:env.PLAYWRIGHT_MCP_CDP_HEADERS}));
 } else if (args[1] === 'detach') fs.unlinkSync(state);
-else console.log(args.join(' '));`,
+else if (args[2] === 'run-code') {
+  if (env.NO_TRACKING) process.exit(1);
+  console.log(JSON.stringify({count:0, multiple:false, select:-1}));
+} else console.log(args.join(' '));`,
     { mode: 0o700 },
   );
   function run(...args) {
@@ -70,7 +73,9 @@ test("opt-in setup, labeled persistent attachment, reuse and detach", (t) => {
   const url = new URL(args[2].slice("--cdp=".length));
   assert.equal(url.pathname, "/Profile%201");
   assert.equal(url.searchParams.get("executablePath"), process.execPath);
-  assert.ok(run("status").stdout.includes(title));
+  const status = run("status").stdout;
+  assert.ok(status.includes(title));
+  assert.match(status, /managed extra tabs: 0/);
   assert.match(run(...attach).stderr, /Already connected/);
   assert.match(run("run", "snapshot").stdout, /-s=pi-3456789abc snapshot/);
   for (const cmd of [
@@ -78,6 +83,9 @@ test("opt-in setup, labeled persistent attachment, reuse and detach", (t) => {
     ["attach"],
     ["snapshot", "--session=other"],
     ["state-save"],
+    ["run-code", "page=>page.close()"],
+    ["tab-close", "0"],
+    ["tab-new", "https://example.org"],
   ]) {
     assert.equal(run("run", ...cmd).status, 1);
   }
@@ -110,6 +118,21 @@ test("pending request blocks competitors; rejection releases lock without retry"
   assert.equal(existsSync(join(dir, "session")), false);
 });
 
+test("lost tracking stops work but never prevents detach", (t) => {
+  const { env, run, dir } = fixture(t);
+  assert.equal(run("setup", "chrome", "Default").status, 0);
+  env.NO_TRACKING = "1";
+  assert.equal(run(...attach).status, 1);
+  assert.equal(existsSync(join(dir, "session")), false);
+  delete env.NO_TRACKING;
+  assert.equal(run(...attach).status, 0);
+  env.NO_TRACKING = "1";
+  assert.equal(run("run", "click", "e12").status, 1);
+  const result = run("detach");
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Some tabs may remain/);
+});
+
 test("clean installation needs no global Playwright or personal configuration", (t) => {
   const { dir, env, run } = fixture(t);
   env.PATH = "/usr/bin:/bin";
@@ -122,17 +145,38 @@ test("clean installation needs no global Playwright or personal configuration", 
 });
 
 test("Pi injects the bundled path and browser policy; setup can be cancelled", async () => {
-  let command, hook;
+  let command, hook, guard;
   surfer({
     registerCommand(name, spec) {
       assert.equal(name, "surfer");
       command = spec;
     },
     on(name, fn) {
+      if (name === "tool_call") {
+        guard = fn;
+        return;
+      }
       assert.equal(name, "before_agent_start");
       hook = fn;
     },
   });
+  const blocked = (command) =>
+    guard({ toolName: "bash", input: { command } })?.block;
+  for (const line of [
+    "playwright-cli -s=test attach --extension=chrome",
+    `node '/tmp/playwright-cli.js' attach`,
+    "npx playwright-cli attach --cdp=extension://chrome",
+    "playwright-cli -s=test detach",
+    "playwright-cli -s=pi-3456789abc tab-new",
+  ])
+    assert.equal(blocked(line), true);
+  for (const line of [
+    "playwright-cli -s=test open about:blank",
+    "pi-surfer attach Example example.org Inspect",
+    "playwright-cli -s=test tab-new",
+    "playwright-cli -s=test close",
+  ])
+    assert.equal(blocked(line), undefined);
   const prompt = (skills) =>
     hook({ systemPrompt: "Original", systemPromptOptions: { skills } });
   const { systemPrompt } = await prompt([]);

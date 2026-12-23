@@ -22,13 +22,21 @@ For optional personal access, install the [Playwright browser extension](https:/
 
 ## Use
 
-- `/surfer` or `/surfer status` lists pending and connected sessions without reading tabs. Unmanaged attachments have no label.
+- `/surfer` or `/surfer status` lists pending and connected sessions and the last recorded managed extra tab count without querying tabs. Unmanaged attachments have no label.
 - `/surfer detach` disconnects this Pi session without closing the personal browser.
 - `pi-surfer status` works outside Pi. From the owning Pi shell, use `pi-surfer attach Example example.org 'Inspect search filters'`, `pi-surfer run snapshot`, then `pi-surfer detach` when finished. Shell commands require Pi's `PI_SESSION_ID` environment variable. `pi-surfer setup` prints the current configuration; `pi-surfer setup chrome Default` selects Chrome's default profile.
 
+### Personal tabs
+
+By default Surfer keeps the original tab and at most one working popup. When Playwright reports a popup from the working page during an action, Surfer follows it and closes superseded managed popups. Take a fresh snapshot after switching. Detach closes managed extras unless you request `pi-surfer detach --keep-tabs`. It does not clean up older unmanaged sessions.
+
+For approved comparisons, use `pi-surfer tabs multiple 'Compare results'`, then `pi-surfer run tab-new` and `pi-surfer run goto URL`. Use `run tab-list` and `run tab-select INDEX` to switch between the original and managed tabs. `run tab-close` closes only the current managed extra. `pi-surfer tabs single` keeps the current tab and the original. Arbitrary `run-code` is reserved for internal tracking.
+
+Tracking uses Playwright page objects, not titles or URL matches. Unreported popups (including some links without an opener), late popups and independently opened tabs are left alone. Avoid interacting with the working tab during automation: a popup you trigger from it during an action can be mistaken for the agent's. If tracking fails, check tabs manually. A Pi Bash hook blocks common direct Playwright attachment commands and managed session selectors; it cannot police arbitrary scripts or other terminals.
+
 The extension supplies instructions to announce the target and actions, obtain permission, reuse an approved connection within scope and ask before retrying. **Labels and instructions are not a sandbox.** Approval can expose other browser data; only approve trusted agents. Session identifiers are for coordination, not authentication. Never put secrets or sensitive URLs in labels. Direct Playwright commands outside this package are not managed. Changes to Playwright's header handling may affect labels.
 
-Configuration: `~/.config/pi-surfer/config.json`. Local state and potentially sensitive session artifacts: `~/.local/state/pi-surfer/`. Both respect XDG overrides. If an attach process dies abruptly, inspect `/surfer status` and verify the requesting process is gone and no prompt remains before manually removing `approval.lock` in the state directory. Do not retry without permission.
+Configuration: `~/.config/pi-surfer/config.json`. Local state and potentially sensitive session artifacts: `~/.local/state/pi-surfer/`. Both respect XDG overrides. If an attach process dies abruptly, inspect `/surfer status` and verify the requesting process is gone and no prompt remains before manually removing `approval.lock` in the state directory. A session's `command.lock` similarly guards concurrent commands; check its PID before removing a stale lock. Do not retry without permission.
 
 ## Development
 

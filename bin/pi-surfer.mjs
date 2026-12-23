@@ -14,6 +14,7 @@ import {
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { script } from "./tabs.mjs";
 
 process.umask(0o077);
 const root = join(
@@ -27,7 +28,7 @@ const configDir = join(
 const config = join(configDir, "config.json");
 const lock = join(root, "approval.lock");
 const usage =
-  'pi-surfer status | setup [chrome|msedge PROFILE [EXECUTABLE]] | attach PROJECT HOST "PURPOSE" | run COMMAND [ARGS...] | detach';
+  'pi-surfer status | setup [chrome|msedge PROFILE [EXECUTABLE]] | attach PROJECT HOST "PURPOSE" | run COMMAND [ARGS...] | tabs single | tabs multiple "REASON" | detach [--keep-tabs]';
 // Keep existing Playwright sessions on the user's CLI when available.
 const env = { ...process.env };
 const installed = env.PATH?.split(delimiter).some((dir) => {
@@ -122,9 +123,18 @@ function status() {
   for (const name of active) {
     const label = join(root, name + ".label");
     const known = /^pi-[0-9a-f]{10}$/.test(name) && existsSync(label);
-    console.log(
-      `connected   ${name.padEnd(14)} ${known ? readFileSync(label, "utf8") : "(unmanaged)"}`,
-    );
+    const counts = join(root, name, "tabs.json");
+    let summary = "(unmanaged)";
+    if (known) {
+      summary = readFileSync(label, "utf8");
+      try {
+        const { count, multiple } = JSON.parse(readFileSync(counts, "utf8"));
+        summary += ` / managed extra tabs: ${count}${multiple ? " (multiple)" : ""}`;
+      } catch {
+        summary += " / managed extra tabs: unknown";
+      }
+    }
+    console.log(`connected   ${name.padEnd(14)} ${summary}`);
   }
 }
 
@@ -142,6 +152,41 @@ function main([command, ...args]) {
   const label = join(root, name + ".label");
   mkdirSync(cwd, { recursive: true });
   const session = `-s=${name}`;
+  const counts = join(cwd, "tabs.json");
+  /** @param {string} action */
+  function tabs(action) {
+    const result = spawnSync(
+      executable,
+      [...prefix, session, "--raw", "run-code", script(action)],
+      { cwd, env, encoding: "utf8" },
+    );
+    try {
+      const state = JSON.parse(result.stdout);
+      if (
+        result.status ||
+        !Number.isInteger(state.count) ||
+        !Number.isInteger(state.select)
+      )
+        throw Error();
+      writeFileSync(counts, JSON.stringify(state));
+      if (state.select >= 0) {
+        const select = spawnSync(
+          executable,
+          [...prefix, session, "tab-select", String(state.select)],
+          { cwd, env, stdio: "ignore" },
+        );
+        if (select.status !== 0) throw Error();
+        tabs("verify");
+        console.error(
+          "Switched to the new working tab. Take a fresh snapshot.",
+        );
+      }
+    } catch {
+      throw Error(
+        "Cannot verify tab ownership or perform tab action. Check status; detach if necessary.",
+      );
+    }
+  }
   if (command === "attach" && args.length === 3) {
     const [project, host, purpose] = args;
     if (
@@ -182,15 +227,36 @@ function main([command, ...args]) {
       if (result.status !== 0 || !connected(cwd, false).includes(name))
         throw Error("Attachment failed. Check status and ask before retrying.");
       writeFileSync(label, title);
+      rmSync(counts, { force: true });
+      try {
+        tabs("init");
+      } catch (error) {
+        const result = spawnSync(executable, [...prefix, session, "detach"], {
+          cwd,
+          env,
+          stdio: "ignore",
+        });
+        if (result.status === 0) rmSync(label, { force: true });
+        throw error;
+      }
       console.log("Connected:", name);
     } finally {
       rmSync(lock, { force: true });
     }
     return;
   }
-  const detach = command === "detach" && !args.length;
+  const detach =
+    command === "detach" &&
+    (!args.length || (args.length === 1 && args[0] === "--keep-tabs"));
+  const mode =
+    command === "tabs" &&
+    ((args.length === 1 && args[0] === "single") ||
+      (args.length === 2 &&
+        args[0] === "multiple" &&
+        args[1].trim().length > 0));
   if (
     !detach &&
+    !mode &&
     (command !== "run" ||
       !/^[a-z][a-z0-9-]*$/.test(args[0] || "") ||
       [
@@ -202,6 +268,7 @@ function main([command, ...args]) {
         "detach",
         "state-save",
         "state-load",
+        "run-code",
       ].includes(args[0]) ||
       args.some((a) =>
         /^(-s(?:=|$)|--(?:session|cdp|extension|config|endpoint))/.test(a),
@@ -212,15 +279,62 @@ function main([command, ...args]) {
     throw Error(
       "No managed connection for this Pi session. Check status and ask before reconnecting.",
     );
-  const result = spawnSync(
-    executable,
-    [...prefix, session, ...(detach ? ["detach"] : args)],
-    { cwd, env, stdio: "inherit" },
-  );
-  if (result.status !== 0) throw Error("Playwright command failed.");
-  if (detach) {
-    rmSync(label);
-    console.log("Detached. Session files:", cwd);
+  const busy = join(cwd, "command.lock");
+  try {
+    writeFileSync(busy, String(process.pid), { flag: "wx" });
+  } catch {
+    throw Error("Session busy. Do not run browser commands concurrently.");
+  }
+  try {
+    if (mode) return tabs(args[0]);
+    if (detach) {
+      if (!args.length && existsSync(counts)) {
+        try {
+          tabs("cleanup");
+        } catch {
+          console.log("Could not verify cleanup. Some tabs may remain.");
+        }
+      }
+    } else if (args[0] === "tab-new") {
+      if (args.length !== 1)
+        throw Error(
+          'Use tabs multiple "REASON", then run tab-new without arguments and run goto.',
+        );
+      return tabs("new");
+    } else if (args[0] === "tab-close") {
+      if (args.length !== 1)
+        throw Error("Only the current managed extra tab can be closed.");
+      return tabs("close");
+    } else if (args[0] === "tab-select") {
+      if (args.length !== 2 || !/^\d+$/.test(args[1]))
+        throw Error("Expected a managed tab index.");
+      return tabs("select:" + args[1]);
+    } else if (
+      [
+        "snapshot",
+        "tab-list",
+        "screenshot",
+        "find",
+        "console",
+        "requests",
+      ].includes(args[0])
+    )
+      tabs("verify");
+    else tabs("before");
+    const result = spawnSync(
+      executable,
+      [...prefix, session, ...(detach ? ["detach"] : args)],
+      { cwd, env, stdio: "inherit" },
+    );
+    if (!detach) tabs("after");
+    if (result.status !== 0) throw Error("Playwright command failed.");
+    if (detach) {
+      rmSync(label);
+      rmSync(counts, { force: true });
+      console.log("Detached. Session files:", cwd);
+    }
+  } finally {
+    rmSync(busy, { force: true });
   }
 }
 
