@@ -8,7 +8,7 @@ Headless work stays separate. No background service, desktop notifications or id
 
 ## Install
 
-On macOS or Linux with Node 22.18+ and Pi (tested on Pi 1.11.0), install from Git once published:
+On macOS or Linux with Node 22.18+ and Pi (tested on Pi 1.11.0), install from Git:
 
 ```sh
 pi install git:github.com/tysont/pi-surfer
