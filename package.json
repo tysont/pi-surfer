@@ -26,7 +26,7 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "tsc --noEmit --allowJs --checkJs --strict --skipLibCheck --module nodenext --target es2023 src/extension.ts bin/pi-surfer.mjs && npm test"
+    "check": "tsc --noEmit --allowImportingTsExtensions --allowJs --checkJs --strict --skipLibCheck --module nodenext --target es2023 src/extension.ts bin/pi-surfer.mjs && npm test"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

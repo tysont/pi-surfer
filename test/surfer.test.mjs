@@ -146,5 +146,10 @@ test("Pi injects the bundled path and browser policy; setup can be cancelled", a
   assert.ok(systemPrompt.startsWith("Original"));
   assert.ok(systemPrompt.includes(cli));
   assert.match(systemPrompt, /Never retry/);
-  await command.handler("setup", { ui: { select: async () => undefined } });
+  await command.handler("setup", {
+    ui: {
+      select: async () => undefined,
+      notify: (message) => assert.match(message, /No supported browser/),
+    },
+  });
 });

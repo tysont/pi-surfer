@@ -18,7 +18,7 @@ Restart Pi or run `/reload`. Pi installs `@playwright/cli` 0.1.26 and its skill 
 
 For local development run `npm ci` in the checkout before `pi install /absolute/path/to/pi-surfer`. Optionally symlink `bin/pi-surfer.mjs` onto your PATH as `pi-surfer` for standalone terminal use.
 
-For optional personal access, install the [Playwright browser extension](https://github.com/microsoft/playwright-cli) in the profile you want to share. Run **`/surfer setup`** to enable personal requests. Choose `chrome` or `msedge` and enter the profile **directory name**, not its display name. For Brave use `chrome`, a directory such as `Profile 1`, and the full executable path (macOS: `/Applications/Brave Browser.app/Contents/MacOS/Brave Browser`). Setup checks the CLI and any supplied executable, but does not launch the browser or check the extension. Without configuration, personal requests fail closed.
+For optional personal access, install the [Playwright browser extension](https://github.com/microsoft/playwright-cli) in the profile you want to share. Run **`/surfer setup`** to enable personal requests. Choose an installed browser, then an existing profile. Setup detects Chrome, Brave and Edge in standard macOS and Linux locations, reads local profile names and puts current selections first. It does not launch the browser or check the extension. Cancel either menu to keep your settings. Without configuration, personal requests fail closed.
 
 ## Use
 

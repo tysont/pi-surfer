@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { setup } from "./setup.ts";
 
 const cli = fileURLToPath(new URL("../bin/pi-surfer.mjs", import.meta.url));
 const execute = promisify(execFile);
@@ -26,22 +27,9 @@ export default function surfer(pi: ExtensionAPI) {
       }
       const args = [cli, action];
       if (action === "setup") {
-        const channel = await ctx.ui.select(
-          "Browser channel (choose chrome for Brave)",
-          ["chrome", "msedge"],
-        );
-        if (!channel) return;
-        const profile = await ctx.ui.input(
-          "Profile directory name (blank for Default)",
-          "Profile 1",
-        );
-        if (profile === undefined) return;
-        const path = await ctx.ui.input(
-          "Absolute executable path (required for Brave; blank for stock browser)",
-        );
-        if (path === undefined) return;
-        args.push(channel, profile.trim() || "Default");
-        if (path.trim()) args.push(path.trim());
+        const selection = await setup(ctx.ui);
+        if (!selection) return;
+        args.push(...selection);
       }
       try {
         const { stdout } = await execute(process.execPath, args, {
@@ -50,7 +38,12 @@ export default function surfer(pi: ExtensionAPI) {
             PI_SESSION_ID: ctx.sessionManager.getSessionId(),
           },
         });
-        ctx.ui.notify(stdout.trim(), "info");
+        ctx.ui.notify(
+          action === "setup"
+            ? "Profile saved. Make sure the Playwright extension is installed in that profile."
+            : stdout.trim(),
+          "info",
+        );
       } catch (error) {
         ctx.ui.notify(
           error instanceof Error ? error.message : "Browser command failed",
