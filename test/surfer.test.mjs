@@ -190,6 +190,7 @@ test("Pi injects the bundled path and browser policy; setup can be cancelled", a
   assert.ok(systemPrompt.startsWith("Original"));
   assert.ok(systemPrompt.includes(cli));
   assert.match(systemPrompt, /Never retry/);
+  assert.match(systemPrompt, /Do not detach between browser interactions/);
   await command.handler("setup", {
     ui: {
       select: async () => undefined,
