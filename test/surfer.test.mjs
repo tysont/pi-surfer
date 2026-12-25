@@ -42,11 +42,17 @@ if (args[0] === '--version') console.log('test');
 else if (args[0] === 'list') console.log(JSON.stringify({browsers: fs.existsSync(state) ? [JSON.parse(fs.readFileSync(state))] : []}));
 else if (args[1] === 'attach') {
   if (env.PLAYWRIGHT_MCP_EXTENSION_TOKEN || env.PLAYWRIGHT_MCP_IDLE_TIMEOUT || env.FAIL) process.exit(1);
+  if (!env.PLAYWRIGHT_MCP_INIT_PAGE?.endsWith('/watch.cjs')) process.exit(3);
   if (!fs.existsSync(env.XDG_STATE_HOME + '/pi-surfer/approval.lock')) process.exit(2);
   fs.writeFileSync(state, JSON.stringify({name:args[0].slice(3), attached:true, status:'open', args, header:env.PLAYWRIGHT_MCP_CDP_HEADERS}));
 } else if (args[1] === 'detach') fs.unlinkSync(state);
 else if (args[2] === 'run-code') {
+  fs.appendFileSync(env.XDG_STATE_HOME + '/probes', 'probe ');
   if (env.NO_TRACKING) process.exit(1);
+  if (env.LOST) { console.log(JSON.stringify({lost:'ownership'})); process.exit(0); }
+  if (env.RECOVER && !args[3].endsWith(',"verify")')) {
+    console.log(JSON.stringify({count:0, multiple:false, select:0, recovered:true})); process.exit(0);
+  }
   console.log(JSON.stringify({count:0, multiple:false, select:-1}));
 } else console.log(args.join(' '));`,
     { mode: 0o700 },
@@ -138,6 +144,35 @@ test("pending request blocks competitors; rejection releases lock without retry"
   assert.match(run(...attach).stderr, /ask before retrying/);
   assert.equal(existsSync(lock), false);
   assert.equal(existsSync(join(dir, "session")), false);
+});
+
+test("lost tabs block probes, including detach cleanup, until a fresh attachment", (t) => {
+  const { env, run, dir } = fixture(t);
+  assert.equal(run("setup", "chrome", "Default").status, 0);
+  assert.equal(run(...attach).status, 0);
+  env.LOST = "1";
+  assert.match(run("run", "snapshot").stderr, /Tab lost \(ownership\)/);
+  delete env.LOST;
+  assert.match(run("status").stdout, /tab lost.*ownership/);
+  assert.match(run("run", "click", "e1").stderr, /Tab lost/);
+  assert.equal(run("detach").status, 0);
+  assert.equal(readFileSync(join(dir, "probes"), "utf8"), "probe probe ");
+  assert.equal(run(...attach).status, 0);
+  assert.equal(run("run", "snapshot").status, 0);
+  rmSync(join(dir, "session"));
+  assert.match(run("status").stdout, /disconnected.*Example/);
+});
+
+test("recovery allows a snapshot but never forwards the interrupted click", (t) => {
+  const { env, run } = fixture(t);
+  assert.equal(run("setup", "chrome", "Default").status, 0);
+  assert.equal(run(...attach).status, 0);
+  env.RECOVER = "1";
+  const click = run("run", "click", "e12");
+  assert.match(click.stderr, /Restored the approved tab/);
+  assert.equal(click.status, 1);
+  assert.doesNotMatch(click.stdout, /click/);
+  assert.match(run("run", "snapshot").stdout, /snapshot/);
 });
 
 test("lost tracking stops work but never prevents detach", (t) => {

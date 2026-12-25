@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -110,6 +111,19 @@ function connected(cwd, all) {
     .map((b) => b.name);
 }
 
+/** @param {string} cwd */
+function lostTab(cwd) {
+  try {
+    const reason = readFileSync(join(cwd, "tab-lost"), "utf8");
+    return ["closed", "crashed", "ownership"].includes(reason)
+      ? reason
+      : "unknown";
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT") return;
+    throw error;
+  }
+}
+
 function status() {
   const active = connected(root, true);
   console.log("STATE       SESSION        PROJECT / PURPOSE / HOST / PI ID");
@@ -120,7 +134,10 @@ function status() {
     if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT")
       console.log("Approval lock busy or invalid:", lock);
   }
-  for (const name of active) {
+  const labeled = readdirSync(root)
+    .filter((file) => /^pi-[0-9a-f]{10}\.label$/.test(file))
+    .map((file) => file.slice(0, -6));
+  for (const name of new Set([...active, ...labeled])) {
     const label = join(root, name + ".label");
     const known = /^pi-[0-9a-f]{10}$/.test(name) && existsSync(label);
     const counts = join(root, name, "tabs.json");
@@ -134,7 +151,14 @@ function status() {
         summary += " / managed extra tabs: unknown";
       }
     }
-    console.log(`connected   ${name.padEnd(14)} ${summary}`);
+    const lost = known && lostTab(join(root, name));
+    const state = !active.includes(name)
+      ? "disconnected"
+      : lost
+        ? "tab lost"
+        : "connected";
+    if (lost && active.includes(name)) summary += ` / ${lost}`;
+    console.log(`${state.padEnd(12)} ${name.padEnd(14)} ${summary}`);
   }
 }
 
@@ -153,39 +177,57 @@ function main([command, ...args]) {
   mkdirSync(cwd, { recursive: true });
   const session = `-s=${name}`;
   const counts = join(cwd, "tabs.json");
+  const marker = join(cwd, "tab-lost");
+  function checkTab() {
+    const reason = lostTab(cwd);
+    if (reason)
+      throw Error(
+        `Tab lost (${reason}). Stop browser commands. Ask before reconnecting; do not retry or replay the last action.`,
+      );
+  }
   /** @param {string} action */
   function tabs(action) {
+    checkTab();
     const result = spawnSync(
       executable,
       [...prefix, session, "--raw", "run-code", script(action)],
       { cwd, env, encoding: "utf8" },
     );
+    checkTab();
+    let state;
     try {
-      const state = JSON.parse(result.stdout);
-      if (
-        result.status ||
-        !Number.isInteger(state.count) ||
-        !Number.isInteger(state.select)
-      )
-        throw Error();
-      writeFileSync(counts, JSON.stringify(state));
-      if (state.select >= 0) {
-        const select = spawnSync(
-          executable,
-          [...prefix, session, "tab-select", String(state.select)],
-          { cwd, env, stdio: "ignore" },
-        );
-        if (select.status !== 0) throw Error();
-        tabs("verify");
-        console.error(
-          "Switched to the new working tab. Take a fresh snapshot.",
-        );
-      }
+      state = JSON.parse(result.stdout);
     } catch {
-      throw Error(
-        "Cannot verify tab ownership or perform tab action. Check status; detach if necessary.",
-      );
+      // Playwright may return a text error instead of the tracking result.
     }
+    if (state?.lost === "ownership" || state?.lost === "closed") {
+      writeFileSync(marker, state.lost);
+      checkTab();
+    }
+    if (
+      result.status ||
+      !Number.isInteger(state?.count) ||
+      !Number.isInteger(state?.select)
+    )
+      throw Error(
+        "Cannot verify tab ownership or perform tab action. Check status; do not replay the action.",
+      );
+    writeFileSync(counts, JSON.stringify(state));
+    if (state.select < 0) return;
+    const select = spawnSync(
+      executable,
+      [...prefix, session, "tab-select", String(state.select)],
+      { cwd, env, stdio: "ignore" },
+    );
+    if (select.status !== 0) throw Error("Tab selection failed. Check status.");
+    tabs("verify");
+    if (state.recovered) {
+      const message =
+        "Restored the approved tab. Take a fresh snapshot; do not replay the action.";
+      if (action !== "snapshot") throw Error(message);
+      console.error("Restored the approved tab.");
+    } else
+      console.error("Switched to the new working tab. Take a fresh snapshot.");
   }
   if (command === "attach") {
     /** @param {string} reason */
@@ -231,6 +273,10 @@ function main([command, ...args]) {
     try {
       if (connected(root, true).includes(name))
         throw Error("Already connected. Reuse only within approved scope.");
+      rmSync(marker, { force: true });
+      env.PLAYWRIGHT_MCP_INIT_PAGE = fileURLToPath(
+        new URL("./watch.cjs", import.meta.url),
+      );
       env.PLAYWRIGHT_MCP_CDP_HEADERS =
         "x-playwright-extension-client-name: " + title;
       console.log("Requesting:", title);
@@ -334,8 +380,9 @@ function main([command, ...args]) {
         "requests",
       ].includes(args[0])
     )
-      tabs("verify");
+      tabs(args[0] === "snapshot" ? "snapshot" : "verify");
     else tabs("before");
+    if (!detach) checkTab();
     const result = spawnSync(
       executable,
       [...prefix, session, ...(detach ? ["detach"] : args)],

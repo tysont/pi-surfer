@@ -22,7 +22,7 @@ For optional personal access, install the [Playwright browser extension](https:/
 
 ## Use
 
-- `/surfer` or `/surfer status` lists pending and connected sessions and the last recorded managed extra tab count without querying tabs. Unmanaged attachments have no label.
+- `/surfer` or `/surfer status` shows pending approvals, connected sessions, detected tab loss and unexpected disconnects, plus the last recorded managed extra tab count. Status never queries the page. Connected means the daemon is reachable and no loss has been reported, not that the page is responsive. Unmanaged attachments have no label.
 - `/surfer detach` disconnects this Pi session without closing the personal browser.
 - `pi-surfer status` works outside Pi. From the owning Pi shell, use `pi-surfer attach Example example.org 'Inspect search filters'`, `pi-surfer run snapshot`, then `pi-surfer detach` when finished. Shell commands require Pi's `PI_SESSION_ID` environment variable. `pi-surfer setup` prints the current configuration; `pi-surfer setup chrome Default` selects Chrome's default profile.
 
@@ -31,6 +31,8 @@ For optional personal access, install the [Playwright browser extension](https:/
 By default Surfer keeps the original tab and at most one working popup. When Playwright reports a popup from the working page during an action, Surfer follows it and closes superseded managed popups. Take a fresh snapshot after switching. Detach closes managed extras unless you request `pi-surfer detach --keep-tabs`. It does not clean up older unmanaged sessions.
 
 For approved comparisons, use `pi-surfer tabs multiple 'Compare results'`, then `pi-surfer run tab-new` and `pi-surfer run goto URL`. Use `run tab-list` and `run tab-select INDEX` to switch between the original and managed tabs. `run tab-close` closes only the current managed extra. `pi-surfer tabs single` keeps the current tab and the original. Arbitrary `run-code` is reserved for internal tracking.
+
+New attachments monitor the approved tab for closure and managed tabs for crashes. Once loss is detected, Surfer stops issuing page commands (including detach cleanup) so Playwright won't keep creating blank tabs. If the current tab is unrelated but the original page object survives, Surfer reselects and verifies the original. Take a fresh snapshot before deciding what to do next; interrupted actions are never replayed. A stale element reference alone only needs a fresh snapshot. If status reports `tab lost`, ask before reconnecting.
 
 Tracking uses Playwright page objects, not titles or URL matches. Unreported popups (including some links without an opener), late popups and independently opened tabs are left alone. Avoid interacting with the working tab during automation: a popup you trigger from it during an action can be mistaken for the agent's. If tracking fails, check tabs manually. A Pi Bash hook blocks common direct Playwright attachment commands and managed session selectors; it cannot police arbitrary scripts or other terminals.
 
