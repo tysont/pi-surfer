@@ -11,7 +11,11 @@ import { join } from "node:path";
 
 function fixture() {
   const pages = [];
-  const context = { pages: () => pages, newPage, __surferWatch() {} };
+  const context = Object.assign(new EventEmitter(), {
+    pages: () => pages,
+    newPage,
+    __surferWatch() {},
+  });
   function newPage() {
     const page = Object.assign(new EventEmitter(), {
       context: () => context,
@@ -66,6 +70,39 @@ test("daemon records a crash even if close follows, ignoring unrelated pages", a
   original.emit("crash");
   original.emit("close");
   assert.equal(readFileSync(marker, "utf8"), "crashed");
+});
+
+test("only a reannounced target in the same context clears detachment", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "surfer-target-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.method(process, "cwd", () => dir);
+  const { original, newPage, run } = fixture();
+  const context = original.context();
+  delete context.__surferWatch;
+  const identify = (page, id) => {
+    page._connection = { toImpl: () => ({ delegate: { _targetId: id } }) };
+    return page;
+  };
+  monitor.default({ page: identify(original, "approved") });
+  await run(original, "init");
+  const marker = join(dir, "tab-lost");
+  original.close();
+  original.emit("close");
+  context.emit("page", newPage());
+  context.emit("page", identify(newPage(), "other"));
+  context.emit("page", identify(fixture().original, "approved"));
+  assert.equal(readFileSync(marker, "utf8"), "detached");
+  const restored = identify(newPage(), "approved");
+  context.emit("page", restored);
+  assert.equal(existsSync(marker), false);
+  assert.ok(existsSync(join(dir, "interrupted")));
+  assert.equal((await run(restored, "snapshot")).select, -1);
+  restored.close();
+  restored.emit("close");
+  assert.equal(readFileSync(marker, "utf8"), "detached");
+  const log = readFileSync(join(dir, "lifecycle.log"), "utf8");
+  assert.match(log, /same-target-restored/);
+  assert.doesNotMatch(log, /approved|other/);
 });
 
 test("recover the original by identity, never adopt a replacement", async () => {

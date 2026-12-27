@@ -116,8 +116,10 @@ function connected(cwd, all) {
 function lostTab(cwd) {
   try {
     const reason = readFileSync(join(cwd, "tab-lost"), "utf8");
-    return ["closed", "crashed", "ownership"].includes(reason)
-      ? reason
+    return ["closed", "detached", "crashed", "ownership"].includes(reason)
+      ? reason === "closed"
+        ? "detached"
+        : reason
       : "unknown";
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOENT") return;
@@ -160,7 +162,9 @@ function status() {
     const state = !active.includes(name)
       ? "disconnected"
       : lost
-        ? "tab lost"
+        ? lost === "detached"
+          ? "target lost"
+          : "tab lost"
         : command
           ? command.state
           : interrupted
@@ -187,11 +191,21 @@ function main([command, ...args]) {
   const session = `-s=${name}`;
   const counts = join(cwd, "tabs.json");
   const marker = join(cwd, "tab-lost");
+  const interrupted = join(cwd, "interrupted");
+  const snapshot = command === "run" && args[0] === "snapshot";
   function checkTab() {
     const reason = lostTab(cwd);
+    if (reason === "detached")
+      throw Error(
+        "Automation target detached; the browser tab may still be open. Check status again shortly. If restored, take a fresh snapshot. Ask before reconnecting; never replay the last action.",
+      );
     if (reason)
       throw Error(
         `Tab lost (${reason}). Stop browser commands. Ask before reconnecting; do not retry or replay the last action.`,
+      );
+    if (command !== "detach" && !snapshot && existsSync(interrupted))
+      throw Error(
+        "Command interrupted. Take a fresh snapshot before continuing. Do not replay the action or close browser tabs.",
       );
   }
   /** @param {string} action */
@@ -341,17 +355,12 @@ function main([command, ...args]) {
       "No managed connection for this Pi session. Check status and ask before reconnecting.",
     );
   const busy = join(cwd, "command.lock");
-  const interrupted = join(cwd, "interrupted");
   acquire(busy);
   try {
-    if (
-      !detach &&
-      existsSync(interrupted) &&
-      !(command === "run" && args[0] === "snapshot")
-    )
-      throw Error(
-        "Command interrupted. Take a fresh snapshot before continuing. Do not replay the action or close browser tabs.",
-      );
+    const prior =
+      snapshot && existsSync(interrupted)
+        ? readFileSync(interrupted, "utf8")
+        : undefined;
     if (mode) return tabs(args[0]);
     if (detach) {
       if (!args.length && existsSync(counts)) {
@@ -395,7 +404,15 @@ function main([command, ...args]) {
     );
     if (!detach) tabs("after");
     if (result.status !== 0) throw Error("Playwright command failed.");
-    if (detach || args[0] === "snapshot") rmSync(interrupted, { force: true });
+    if (
+      snapshot &&
+      existsSync(interrupted) &&
+      readFileSync(interrupted, "utf8") !== prior
+    )
+      throw Error(
+        "Target restored during snapshot. Take a fresh snapshot before continuing.",
+      );
+    if (detach || prior !== undefined) rmSync(interrupted, { force: true });
     if (detach) {
       rmSync(label);
       rmSync(counts, { force: true });

@@ -54,7 +54,10 @@ else if (args[2] === 'run-code') {
     console.log(JSON.stringify({count:0, multiple:false, select:0, recovered:true})); process.exit(0);
   }
   console.log(JSON.stringify({count:0, multiple:false, select:-1}));
-} else console.log(args.join(' '));`,
+} else {
+  if (env.RESTORE_DURING_SNAPSHOT && args[1] === 'snapshot') fs.writeFileSync('interrupted', 'new-generation');
+  console.log(args.join(' '));
+}`,
     { mode: 0o700 },
   );
   function run(...args) {
@@ -192,6 +195,26 @@ test("abandoned approval requires confirmation and live approvals cannot be over
   assert.equal(existsSync(join(dir, "session")), false);
   assert.equal(run(...retry).status, 0);
   assert.equal(existsSync(lock), false);
+});
+
+test("detachment blocks probes and a restoration during snapshot requires another inspection", (t) => {
+  const { dir, env, run } = fixture(t);
+  run("setup", "chrome", "Default");
+  assert.equal(run(...attach).status, 0);
+  const cwd = join(dir, "pi-surfer", "pi-3456789abc");
+  const marker = join(cwd, "tab-lost");
+  writeFileSync(marker, "detached");
+  assert.match(run("status").stdout, /target lost/);
+  assert.match(run("run", "snapshot").stderr, /may still be open/);
+  assert.equal(readFileSync(join(dir, "probes"), "utf8"), "probe ");
+  writeFileSync(join(cwd, "interrupted"), "initial");
+  rmSync(marker);
+  env.RESTORE_DURING_SNAPSHOT = "1";
+  assert.match(run("run", "snapshot").stderr, /restored during snapshot/);
+  assert.match(run("run", "click", "e1").stderr, /fresh snapshot/);
+  delete env.RESTORE_DURING_SNAPSHOT;
+  assert.equal(run("run", "snapshot").status, 0);
+  assert.equal(run("run", "click", "e1").status, 0);
 });
 
 test("lost tabs block probes, including detach cleanup, until a fresh attachment", (t) => {
