@@ -146,6 +146,54 @@ test("pending request blocks competitors; rejection releases lock without retry"
   assert.equal(existsSync(join(dir, "session")), false);
 });
 
+test("a killed command requires a snapshot, but never blocks detach", (t) => {
+  const { dir, run } = fixture(t);
+  assert.equal(run("setup", "chrome", "Default").status, 0);
+  assert.equal(run(...attach).status, 0);
+  const lock = join(dir, "pi-surfer/pi-3456789abc/command.lock");
+  writeFileSync(lock, String(process.pid));
+  assert.match(run("status").stdout, /busy +pi-/);
+  assert.match(run("detach").stderr, /Session busy/);
+  assert.equal(readFileSync(lock, "utf8"), String(process.pid));
+  writeFileSync(lock, "invalid");
+  assert.match(run("run", "snapshot").stderr, /Invalid lock/);
+  const killed = spawnSync(process.execPath, [
+    "-e",
+    `require('fs').writeFileSync(process.argv[1],String(process.pid)); process.kill(process.pid,'SIGKILL')`,
+    lock,
+  ]);
+  assert.equal(killed.signal, "SIGKILL");
+  assert.match(run("status").stdout, /abandoned +pi-/);
+  for (let i = 0; i < 2; i++)
+    assert.match(run("run", "click", "e1").stderr, /fresh snapshot/);
+  assert.equal(readFileSync(join(dir, "probes"), "utf8"), "probe ");
+  assert.match(run("status").stdout, /interrupted +pi-/);
+  assert.equal(run("run", "snapshot").status, 0);
+  assert.match(run("status").stdout, /connected +pi-/);
+  writeFileSync(lock, String(killed.pid));
+  assert.equal(run("detach").status, 0);
+  assert.equal(existsSync(lock), false);
+});
+
+test("abandoned approval requires confirmation and live approvals cannot be overridden", (t) => {
+  const { dir, run } = fixture(t);
+  assert.equal(run("setup", "chrome", "Default").status, 0);
+  const lock = join(dir, "pi-surfer/approval.lock");
+  const retry = [...attach, "--recover-approval"];
+  writeFileSync(
+    lock,
+    JSON.stringify({ name: "other", title, pid: process.pid }),
+  );
+  assert.match(run(...retry).stderr, /Approval pending/);
+  const { pid } = spawnSync(process.execPath, ["-e", ""]);
+  writeFileSync(lock, JSON.stringify({ name: "other", title, pid }));
+  assert.match(run("status").stdout, /abandoned +other/);
+  assert.match(run(...attach).stderr, /Approval interrupted/);
+  assert.equal(existsSync(join(dir, "session")), false);
+  assert.equal(run(...retry).status, 0);
+  assert.equal(existsSync(lock), false);
+});
+
 test("lost tabs block probes, including detach cleanup, until a fresh attachment", (t) => {
   const { env, run, dir } = fixture(t);
   assert.equal(run("setup", "chrome", "Default").status, 0);

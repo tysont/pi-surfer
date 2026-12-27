@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { script } from "./tabs.mjs";
+import { acquire, inspect } from "./locks.mjs";
 
 process.umask(0o077);
 const root = join(
@@ -127,12 +128,12 @@ function lostTab(cwd) {
 function status() {
   const active = connected(root, true);
   console.log("STATE       SESSION        PROJECT / PURPOSE / HOST / PI ID");
-  try {
-    const { name, title, pid } = JSON.parse(readFileSync(lock, "utf8"));
-    console.log(`pending     ${name}  ${title} (PID ${pid})`);
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ENOENT")
-      console.log("Approval lock busy or invalid:", lock);
+  const approval = inspect(lock);
+  if (approval) {
+    const state = approval.state === "busy" ? "pending" : approval.state;
+    console.log(
+      `${state.padEnd(12)}${approval.name ?? "unknown"}  ${approval.title ?? ""} (approval PID ${approval.pid ?? "unknown"})`,
+    );
   }
   const labeled = readdirSync(root)
     .filter((file) => /^pi-[0-9a-f]{10}\.label$/.test(file))
@@ -152,11 +153,19 @@ function status() {
       }
     }
     const lost = known && lostTab(join(root, name));
+    const command = known && inspect(join(root, name, "command.lock"));
+    if (command)
+      summary += ` / command ${command.state} (PID ${command.pid ?? "unknown"})`;
+    const interrupted = known && existsSync(join(root, name, "interrupted"));
     const state = !active.includes(name)
       ? "disconnected"
       : lost
         ? "tab lost"
-        : "connected";
+        : command
+          ? command.state
+          : interrupted
+            ? "interrupted"
+            : "connected";
     if (lost && active.includes(name)) summary += ` / ${lost}`;
     console.log(`${state.padEnd(12)} ${name.padEnd(14)} ${summary}`);
   }
@@ -236,7 +245,8 @@ function main([command, ...args]) {
         `Local validation: ${reason} No approval request sent. Correct formatting and retry within the same scope without asking.`,
       );
     }
-    if (args.length !== 3)
+    const confirmed = args.length === 4 && args[3] === "--recover-approval";
+    if (!confirmed && args.length !== 3)
       invalid(
         'Expected attach PROJECT HOST "PURPOSE". Quote arguments containing spaces.',
       );
@@ -259,17 +269,7 @@ function main([command, ...args]) {
       );
     const cdp = configuredEndpoint();
     const title = `${project} / ${purpose} / ${host} / Pi ${id.slice(0, 8)}-${id.slice(-4)}`;
-    try {
-      writeFileSync(lock, JSON.stringify({ name, title, pid: process.pid }), {
-        flag: "wx",
-      });
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code === "EEXIST")
-        throw Error(
-          "Approval pending. Check status; do not retry automatically.",
-        );
-      throw error;
-    }
+    acquire(lock, { name, title, confirmed });
     try {
       if (connected(root, true).includes(name))
         throw Error("Already connected. Reuse only within approved scope.");
@@ -341,12 +341,17 @@ function main([command, ...args]) {
       "No managed connection for this Pi session. Check status and ask before reconnecting.",
     );
   const busy = join(cwd, "command.lock");
+  const interrupted = join(cwd, "interrupted");
+  acquire(busy);
   try {
-    writeFileSync(busy, String(process.pid), { flag: "wx" });
-  } catch {
-    throw Error("Session busy. Do not run browser commands concurrently.");
-  }
-  try {
+    if (
+      !detach &&
+      existsSync(interrupted) &&
+      !(command === "run" && args[0] === "snapshot")
+    )
+      throw Error(
+        "Command interrupted. Take a fresh snapshot before continuing. Do not replay the action or close browser tabs.",
+      );
     if (mode) return tabs(args[0]);
     if (detach) {
       if (!args.length && existsSync(counts)) {
@@ -390,6 +395,7 @@ function main([command, ...args]) {
     );
     if (!detach) tabs("after");
     if (result.status !== 0) throw Error("Playwright command failed.");
+    if (detach || args[0] === "snapshot") rmSync(interrupted, { force: true });
     if (detach) {
       rmSync(label);
       rmSync(counts, { force: true });
