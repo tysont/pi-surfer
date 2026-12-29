@@ -30,7 +30,7 @@ const configDir = join(
 const config = join(configDir, "config.json");
 const lock = join(root, "approval.lock");
 const usage =
-  'pi-surfer status | setup [chrome|msedge PROFILE [EXECUTABLE]] | attach PROJECT HOST "PURPOSE" | run COMMAND [ARGS...] | tabs single | tabs multiple "REASON" | detach [--keep-tabs]';
+  'pi-surfer status | setup [chrome|msedge PROFILE [EXECUTABLE]] | attach PROJECT HOST "PURPOSE" [--reconnect] [--recover-approval] | run COMMAND [ARGS...] | tabs single | tabs multiple "REASON" | detach [--keep-tabs]';
 // Keep existing Playwright sessions on the user's CLI when available.
 const env = { ...process.env };
 const installed = env.PATH?.split(delimiter).some((dir) => {
@@ -127,6 +127,22 @@ function lostTab(cwd) {
   }
 }
 
+/** Never print raw Playwright errors: they can include relay URLs and profile paths.
+ * @param {string} output */
+function attachmentFailure(output) {
+  if (/did not connect within|timed? ?out|timeout/i.test(output))
+    return "Connection timed out waiting for the extension or approval.";
+  if (/reject|denied|declined|cancelled/i.test(output))
+    return "Connection declined or cancelled.";
+  if (/extension not found|update the extension|newer extension/i.test(output))
+    return "Check the Playwright extension installation and version.";
+  if (/failed to start the browser|ENOENT/i.test(output))
+    return "Browser launch failed. Check /surfer setup.";
+  if (/disconnected|closed|ECONNRESET/i.test(output))
+    return "Relay connection closed.";
+  return "Playwright did not establish a usable connection.";
+}
+
 function status() {
   const active = connected(root, true);
   console.log("STATE       SESSION        PROJECT / PURPOSE / HOST / PI ID");
@@ -189,6 +205,7 @@ function main([command, ...args]) {
   const label = join(root, name + ".label");
   mkdirSync(cwd, { recursive: true });
   const session = `-s=${name}`;
+  const busy = join(cwd, "command.lock");
   const counts = join(cwd, "tabs.json");
   const marker = join(cwd, "tab-lost");
   const interrupted = join(cwd, "interrupted");
@@ -259,8 +276,10 @@ function main([command, ...args]) {
         `Local validation: ${reason} No approval request sent. Correct formatting and retry within the same scope without asking.`,
       );
     }
-    const confirmed = args.length === 4 && args[3] === "--recover-approval";
-    if (!confirmed && args.length !== 3)
+    const flags = args.slice(3);
+    const confirmed = flags.includes("--recover-approval");
+    const reconnect = flags.includes("--reconnect");
+    if (args.length !== 3 + Number(confirmed) + Number(reconnect))
       invalid(
         'Expected attach PROJECT HOST "PURPOSE". Quote arguments containing spaces.',
       );
@@ -284,10 +303,41 @@ function main([command, ...args]) {
     const cdp = configuredEndpoint();
     const title = `${project} / ${purpose} / ${host} / Pi ${id.slice(0, 8)}-${id.slice(-4)}`;
     acquire(lock, { name, title, confirmed });
+    let locked = false;
     try {
-      if (connected(root, true).includes(name))
-        throw Error("Already connected. Reuse only within approved scope.");
+      acquire(busy);
+      locked = true;
+      if (connected(root, true).includes(name)) {
+        if (!lostTab(cwd))
+          throw Error("Already connected. Reuse only within approved scope.");
+        if (!reconnect)
+          throw Error(
+            "Target lost. Recheck status; after user authorization repeat attach with --reconnect.",
+          );
+        if (
+          !existsSync(label) ||
+          !connected(cwd, false).includes(name) ||
+          !lostTab(cwd)
+        )
+          throw Error(
+            "Connection changed or unmanaged. Check status before continuing.",
+          );
+        // Never probe or clean up pages on a lost target: Playwright can create a blank tab.
+        const result = spawnSync(executable, [...prefix, session, "detach"], {
+          cwd,
+          env,
+          stdio: "ignore",
+        });
+        if (result.status !== 0 || connected(root, true).includes(name))
+          throw Error(
+            "Could not detach the lost session. No approval request sent. Check status.",
+          );
+        rmSync(label, { force: true });
+        rmSync(counts, { force: true });
+      }
       rmSync(marker, { force: true });
+      rmSync(interrupted, { force: true });
+      env.PLAYWRIGHT_MCP_CDP_TIMEOUT = "90000";
       env.PLAYWRIGHT_MCP_INIT_PAGE = fileURLToPath(
         new URL("./watch.cjs", import.meta.url),
       );
@@ -297,10 +347,12 @@ function main([command, ...args]) {
       const result = spawnSync(
         executable,
         [...prefix, session, "attach", "--cdp=" + cdp],
-        { cwd, env, stdio: "ignore" },
+        { cwd, env, encoding: "utf8" },
       );
       if (result.status !== 0 || !connected(cwd, false).includes(name))
-        throw Error("Attachment failed. Check status and ask before retrying.");
+        throw Error(
+          `Attachment failed. ${attachmentFailure(`${result.stderr}\n${result.stdout}`)} Check status and ask before retrying.`,
+        );
       writeFileSync(label, title);
       rmSync(counts, { force: true });
       try {
@@ -316,6 +368,7 @@ function main([command, ...args]) {
       }
       console.log("Connected:", name);
     } finally {
+      if (locked) rmSync(busy, { force: true });
       rmSync(lock, { force: true });
     }
     return;
@@ -354,7 +407,6 @@ function main([command, ...args]) {
     throw Error(
       "No managed connection for this Pi session. Check status and ask before reconnecting.",
     );
-  const busy = join(cwd, "command.lock");
   acquire(busy);
   try {
     const prior =

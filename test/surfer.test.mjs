@@ -41,7 +41,8 @@ const args = process.argv.slice(2);
 if (args[0] === '--version') console.log('test');
 else if (args[0] === 'list') console.log(JSON.stringify({browsers: fs.existsSync(state) ? [JSON.parse(fs.readFileSync(state))] : []}));
 else if (args[1] === 'attach') {
-  if (env.PLAYWRIGHT_MCP_EXTENSION_TOKEN || env.PLAYWRIGHT_MCP_IDLE_TIMEOUT || env.FAIL) process.exit(1);
+  if (env.FAIL) {console.error('Playwright extension did not connect within 90s after opening the connect page. private-relay-details'); process.exit(1);}
+  if (env.PLAYWRIGHT_MCP_CDP_TIMEOUT !== '90000' || env.PLAYWRIGHT_MCP_EXTENSION_TOKEN || env.PLAYWRIGHT_MCP_IDLE_TIMEOUT) process.exit(1);
   if (!env.PLAYWRIGHT_MCP_INIT_PAGE?.endsWith('/watch.cjs')) process.exit(3);
   if (!fs.existsSync(env.XDG_STATE_HOME + '/pi-surfer/approval.lock')) process.exit(2);
   fs.writeFileSync(state, JSON.stringify({name:args[0].slice(3), attached:true, status:'open', args, header:env.PLAYWRIGHT_MCP_CDP_HEADERS}));
@@ -144,7 +145,9 @@ test("pending request blocks competitors; rejection releases lock without retry"
   assert.match(run(...attach).stderr, /Approval pending/);
   rmSync(lock);
   env.FAIL = "1";
-  assert.match(run(...attach).stderr, /ask before retrying/);
+  const failed = run(...attach);
+  assert.match(failed.stderr, /timed out.*ask before retrying/);
+  assert.doesNotMatch(failed.stderr + failed.stdout, /private-relay-details/);
   assert.equal(existsSync(lock), false);
   assert.equal(existsSync(join(dir, "session")), false);
 });
@@ -215,6 +218,30 @@ test("detachment blocks probes and a restoration during snapshot requires anothe
   delete env.RESTORE_DURING_SNAPSHOT;
   assert.equal(run("run", "snapshot").status, 0);
   assert.equal(run("run", "click", "e1").status, 0);
+});
+
+test("authorized reconnect replaces only a lost managed session without probing it", (t) => {
+  const { dir, run } = fixture(t);
+  run("setup", "chrome", "Default");
+  const reconnect = [...attach, "--reconnect"];
+  assert.equal(run(...attach).status, 0);
+  assert.match(run(...reconnect).stderr, /Already connected/);
+  const cwd = join(dir, "pi-surfer", "pi-3456789abc");
+  writeFileSync(join(cwd, "tab-lost"), "detached");
+  assert.match(run(...attach).stderr, /Target lost.*--reconnect/);
+  const busy = join(cwd, "command.lock");
+  writeFileSync(busy, String(process.pid));
+  assert.match(run(...reconnect).stderr, /Session busy/);
+  assert.ok(existsSync(busy));
+  rmSync(busy);
+  assert.equal(readFileSync(join(dir, "probes"), "utf8"), "probe ");
+  assert.match(run(...reconnect).stdout, /Connected:/);
+  assert.equal(readFileSync(join(dir, "probes"), "utf8"), "probe probe ");
+  assert.equal(run("run", "snapshot").status, 0);
+  rmSync(join(dir, "pi-surfer", "pi-3456789abc.label"));
+  writeFileSync(join(cwd, "tab-lost"), "detached");
+  assert.match(run(...reconnect).stderr, /unmanaged/);
+  assert.ok(existsSync(join(dir, "session")));
 });
 
 test("lost tabs block probes, including detach cleanup, until a fresh attachment", (t) => {
